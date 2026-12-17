@@ -21,6 +21,11 @@ puanlama kullanır.
 
 ## Mimari
 
+![HaniPot mimarisi](docs/architecture.png)
+
+<details>
+<summary>Metin şema</summary>
+
 ```
                  İnternet
                     │
@@ -37,6 +42,8 @@ puanlama kullanır.
         (loglari birlestirir, IP puanlar,
          hassh kumeler, GeoIP/ASN, IOC uretir)
 ```
+
+</details>
 
 - **web-honeypot** (`web-honeypot/webbait.py`): Kurgusal bir fintech portalı
   ("Velra"). `.env`, JS bundle, source map, OpenAPI, `.git`, GraphQL, IDOR,
