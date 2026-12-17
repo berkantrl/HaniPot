@@ -1,0 +1,15 @@
+[Unit]
+Description=HaniPot web honeypot (webbait)
+After=network.target
+
+[Service]
+Type=simple
+User=webbait
+WorkingDirectory=/opt/webbait
+EnvironmentFile=/opt/webbait/.env
+# gunicorn ornegi; gelistirme icin "python3 webbait.py" de kullanilabilir
+ExecStart=/opt/webbait/venv/bin/gunicorn -w 4 -b 0.0.0.0:8080 webbait:app
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

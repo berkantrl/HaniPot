@@ -1,0 +1,10 @@
+[Unit]
+Description=HaniPot collector (log toplama + puanlama)
+After=network.target
+
+[Service]
+Type=oneshot
+User=collector
+WorkingDirectory=/opt/collector
+EnvironmentFile=/opt/collector/.env
+ExecStart=/usr/bin/python3 /opt/collector/collector.py

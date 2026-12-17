@@ -1,0 +1,41 @@
+# --- Sirlar ve anahtarlar: ASLA commit edilmez ---
+*.key
+*.pem
+id_*
+*_key
+*.secret
+.secret
+.env
+.env.local
+*.p12
+*.pfx
+collector_key*
+known_hosts
+
+# --- Toplanan veri / loglar ---
+*.db
+*.sqlite
+*.sqlite3
+collector.db*
+requests.json*
+issued_creds.json
+seen_suspects.json
+alerts.log
+geoip_cache.json
+artex_iocs.json
+report.json
+report.txt
+data/
+var/
+*.log
+
+# --- Python ---
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.egg-info/
+
+# --- OS / editor ---
+.DS_Store
+*.swp

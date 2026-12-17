@@ -1,0 +1,10 @@
+[Unit]
+Description=HaniPot collector'i periyodik calistir
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=collector.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,1 @@
+# collector yalnizca Python standart kutuphanesini kullanir (3.8+). Ek bagimlilik yok.
