@@ -1,5 +1,5 @@
 [Unit]
-Description=HaniPot collector'i periyodik calistir
+Description=Run the HaniPot collector periodically
 
 [Timer]
 OnBootSec=2min

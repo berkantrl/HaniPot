@@ -1,5 +1,5 @@
 [Unit]
-Description=HaniPot collector (log toplama + puanlama)
+Description=HaniPot collector (log collection + scoring)
 After=network.target
 
 [Service]

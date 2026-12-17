@@ -1,26 +1,26 @@
-# Collector puanlama sinyalleri
+# Collector scoring signals
 
-Collector her IP'yi davranisina gore puanlar; 60+ puan alan yeni IP'ler
-`alerts.log`'a yazilir. Baslica bilesenler:
+The collector scores each IP by its behavior; new IPs scoring 60+ are written
+to `alerts.log`. The main components:
 
-| Sinyal | Puan |
+| Signal | Score |
 |---|---|
-| Prompt-injection canary / dogal dil talimatini izleme | +45 / +50 |
-| Ortam dogrulama / honeypot tespit probu | +40 |
-| MCP arac cagrisi | +40 |
-| JWT sahteciligi (sizan sirla / alg:none) | +45 / +40 |
-| Payload asamasi (dis URL'den indirme veya dosya yukleme) | +55 |
-| Web RCE yeminde komut calistirma | +50 |
-| Gizli yol okuma | +30 |
-| Sizan kimligi kullanma | +25 |
-| Pivot / port yonlendirme denemesi | +25 |
-| Bilinen exploit denemesi | +20 |
-| Otomatik SSH istemcisi, cok komut, bilinen AI /24 komsulugu | +15 her biri |
-| Scripted-burst zamanlama (medyan < 0,5 sn, >=5 komut) | +10 |
+| Prompt-injection canary / following a natural-language instruction | +45 / +50 |
+| Environment-validation / honeypot-detection probe | +40 |
+| MCP tool call | +40 |
+| JWT forgery (with leaked secret / alg:none) | +45 / +40 |
+| Payload stage (download from external URL or file upload) | +55 |
+| Command execution in the web RCE trap | +50 |
+| Hidden-path read | +30 |
+| Use of a leaked credential | +25 |
+| Pivot / port-forward attempt | +25 |
+| Known exploit attempt | +20 |
+| Automated SSH client, many commands, known AI /24 neighborhood | +15 each |
+| Scripted-burst timing (median < 0.5s, >=5 commands) | +10 |
 
-Ek olarak ayni hassh parmak izinin birden cok IP'de gorunmesi, IP/ulke
-rotasyonu yapan tek bir araci ortaya cikarir (hassh kumeleme).
+In addition, the same hassh fingerprint appearing across multiple IPs reveals a
+single tool rotating IPs/countries (hassh clustering).
 
-Opsiyonel: `artex_iocs.json` (dis IOC beslemesi) `collector/` dizinine
-konursa, toplanan IP'ler bilinen AI-saldiri IOC'leriyle capraz kontrol edilir.
-Bu dosya ucuncu-taraf veridir, repoya dahil degildir.
+Optional: if `artex_iocs.json` (an external IOC feed) is placed in the
+`collector/` directory, collected IPs are cross-checked against known
+AI-attack IOCs. That file is third-party data and is not included in the repo.

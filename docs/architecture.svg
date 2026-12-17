@@ -18,35 +18,35 @@
 
   <!-- Title -->
   <text x="30" y="40" font-size="22" font-weight="800" fill="#0f172a">HaniPot</text>
-  <text x="140" y="40" font-size="13" fill="#64748b">LLM'siz honeypot ağı — AI tabanlı saldırı araçlarını yakalar</text>
+  <text x="140" y="40" font-size="13" fill="#64748b">LLM-free honeypot network — catches AI-based attack tools</text>
 
   <!-- Internet / attackers -->
   <rect x="330" y="66" width="200" height="56" rx="10" fill="#0f172a"/>
-  <text x="430" y="90" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">İnternet</text>
-  <text x="430" y="108" text-anchor="middle" font-size="11" fill="#cbd5e1">AI ajanları · botlar · tarayıcılar</text>
+  <text x="430" y="90" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">Internet</text>
+  <text x="430" y="108" text-anchor="middle" font-size="11" fill="#cbd5e1">AI agents · bots · scanners</text>
 
   <!-- edges to sensors -->
   <path class="edge" d="M400,122 C360,150 285,160 250,182" marker-end="url(#ar--)"/>
   <path class="edge" d="M460,122 C500,150 575,160 610,182" marker-end="url(#ar--)"/>
 
   <!-- Sensor band -->
-  <text x="30" y="178" class="band">SENSÖRLER</text>
+  <text x="30" y="178" class="band">SENSORS</text>
 
   <!-- SSH honeypot -->
   <rect x="70" y="188" width="300" height="118" rx="10" class="card"/>
   <text x="90" y="214" class="title">ssh-honeypot</text>
-  <text x="90" y="234" class="sub">Cowrie + yamalar · port 22/23 → 2222</text>
-  <text x="90" y="254" class="tag">• AI framework'lerinin takıldığı shell yapıları</text>
-  <text x="90" y="271" class="tag">• tutarlı persona (uname / os-release / banner)</text>
-  <text x="90" y="288" class="tag">• payload yakalama, sıfır dışarı çıkış</text>
+  <text x="90" y="234" class="sub">Cowrie + patches · port 22/23 → 2222</text>
+  <text x="90" y="254" class="tag">• shell constructs AI frameworks get stuck on</text>
+  <text x="90" y="271" class="tag">• consistent persona (uname / os-release / banner)</text>
+  <text x="90" y="288" class="tag">• payload capture, zero egress</text>
 
   <!-- Web honeypot -->
   <rect x="490" y="188" width="300" height="118" rx="10" class="card"/>
   <text x="510" y="214" class="title">web-honeypot (webbait)</text>
-  <text x="510" y="234" class="sub">Flask · kurgusal "Velra" portalı · 80/443/8080</text>
-  <text x="510" y="254" class="tag">• .env / JS / OpenAPI / MCP / sahte LLM yemleri</text>
-  <text x="510" y="271" class="tag">• JWT sahteciliği + gizli-yol breadcrumb'ı</text>
-  <text x="510" y="288" class="tag">• %100 EMÜLE RCE — girdi gerçek shell'e gitmez</text>
+  <text x="510" y="234" class="sub">Flask · fictional "Velra" portal · 80/443/8080</text>
+  <text x="510" y="254" class="tag">• .env / JS / OpenAPI / MCP / fake-LLM bait</text>
+  <text x="510" y="271" class="tag">• JWT forgery + hidden-path breadcrumb</text>
+  <text x="510" y="288" class="tag">• 100% EMULATED RCE — input never reaches a shell</text>
 
   <!-- logs to collector -->
   <path class="edge" d="M220,306 C220,340 360,352 410,366" marker-end="url(#ar--)"/>
@@ -55,23 +55,23 @@
   <text x="560" y="340" class="edgelbl">requests.json</text>
 
   <!-- Collector -->
-  <text x="30" y="368" class="band">TOPLAMA + PUANLAMA</text>
+  <text x="30" y="368" class="band">COLLECTION + SCORING</text>
   <rect x="250" y="376" width="360" height="104" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
   <text x="270" y="402" class="title">collector</text>
-  <text x="270" y="422" class="sub">logları birleştirir · her IP'yi davranışına göre puanlar</text>
-  <text x="270" y="441" class="tag">• hassh kümeleme (çok IP'de tek araç)  • GeoIP / ASN</text>
-  <text x="270" y="458" class="tag">• honeytoken / tuzak kullanımı → en yüksek güven</text>
-  <text x="270" y="473" class="tag">• opsiyonel dış IOC beslemesiyle çapraz kontrol</text>
+  <text x="270" y="422" class="sub">merges logs · scores each IP by behavior</text>
+  <text x="270" y="441" class="tag">• hassh clustering (one tool, many IPs)  • GeoIP / ASN</text>
+  <text x="270" y="458" class="tag">• honeytoken / trap usage → highest confidence</text>
+  <text x="270" y="473" class="tag">• optional cross-check with external IOC feed</text>
 
   <!-- outputs -->
   <path class="edge" d="M610,428 C680,428 700,428 740,428" marker-end="url(#ar--)"/>
   <rect x="690" y="382" width="150" height="92" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
-  <text x="710" y="406" font-size="13" font-weight="700" fill="#065f46">Çıktılar</text>
+  <text x="710" y="406" font-size="13" font-weight="700" fill="#065f46">Outputs</text>
   <text x="710" y="426" class="tag">report.json / .txt</text>
   <text x="710" y="443" class="tag">alerts.log</text>
-  <text x="710" y="460" class="tag">IOC listesi</text>
+  <text x="710" y="460" class="tag">IOC list</text>
 
   <!-- footer note -->
-  <text x="30" y="520" font-size="11" fill="#94a3b8">Tespit üç katman: (1) honeytoken kullanımı · (2) tek-olay imzası (JWT alg:none, ortam doğrulama) · (3) davranış korelasyonu.</text>
-  <text x="30" y="540" font-size="11" fill="#94a3b8">Yalnızca pasif yem — karşı-saldırı yoktur. Tüm "akıllı" yanıtlar şablondur; hiçbir yerde gerçek LLM çalışmaz.</text>
+  <text x="30" y="520" font-size="11" fill="#94a3b8">Detection in three layers: (1) honeytoken usage · (2) single-event signature (JWT alg:none, env probing) · (3) behavioral correlation.</text>
+  <text x="30" y="540" font-size="11" fill="#94a3b8">Passive bait only — no hack-back. Every "smart" response is a template; no real LLM runs anywhere.</text>
 </svg>

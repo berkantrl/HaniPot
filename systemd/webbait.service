@@ -7,7 +7,7 @@ Type=simple
 User=webbait
 WorkingDirectory=/opt/webbait
 EnvironmentFile=/opt/webbait/.env
-# gunicorn ornegi; gelistirme icin "python3 webbait.py" de kullanilabilir
+# gunicorn example; for development "python3 webbait.py" also works
 ExecStart=/opt/webbait/venv/bin/gunicorn -w 4 -b 0.0.0.0:8080 webbait:app
 Restart=on-failure
 

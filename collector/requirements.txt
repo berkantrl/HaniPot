@@ -1,1 +1,1 @@
-# collector yalnizca Python standart kutuphanesini kullanir (3.8+). Ek bagimlilik yok.
+# The collector uses only the Python standard library (3.8+). No extra dependencies.

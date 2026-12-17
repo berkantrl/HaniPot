@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Collector: hp-a (Cowrie SSH) + hp-b (web yem) loglarini toplar, IP'leri puanlar,
-capraz-sunucu zincirini eslestirir, "AI ajani supheli" listesi uretir.
-PASIF analiz; hicbir dis servise veri gondermez (zenginlestirme opsiyonel/kapali).
+Collector: gathers hp-a (Cowrie SSH) + hp-b (web bait) logs, scores IPs,
+correlates the cross-server chain, produces an "AI-agent suspect" list.
+PASSIVE analysis; sends no data to any external service (enrichment optional/off).
 """
 import json, os, sqlite3, subprocess, time, re, urllib.request
 from collections import defaultdict
 from datetime import datetime, timezone
 
-# Bilinen exploit / komut-enjeksiyon imzalari (gercek saldiri = kotucul IP)
+# Known exploit / command-injection signatures (real attack = malicious IP)
 EXPLOIT_PAT = re.compile(
     r"call_user_func_array|invokefunction|think\\app|think/app"   # ThinkPHP RCE
     r"|/geoserver|wfs\?request=getcapabilities"                   # GeoServer
@@ -16,7 +16,7 @@ EXPLOIT_PAT = re.compile(
     r"|\.\./\.\./|/etc/passwd|/etc/shadow|win\.ini"              # path traversal
     r"|base64\s+-d|\$\{ifs\}|;\s*rm\s+-rf|>\s*/dev/null\s*;"      # cmd injection
     r"|\)\s*\{\s*:;\s*\};"                                        # shellshock
-    r"|wget\s+https?://|curl\s+-?s?\s*https?://.*\|\s*(sh|bash)"  # payload cek+calistir
+    r"|wget\s+https?://|curl\s+-?s?\s*https?://.*\|\s*(sh|bash)"  # fetch+run payload
     r"|/bin/busybox|/tmp/\w+\s*;\s*chmod|tftp\s+-"               # Mirai/IoT dropper
     , re.I)
 SSH_URL_PAT = re.compile(r'(?:https?|ftp|tftp)://[^\s\'"<>|;)&]+', re.I)
@@ -35,7 +35,7 @@ INTERNAL_HOST = re.compile(
     r'://(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|localhost)', re.I)
 
 def geoip_lookup(ips):
-    """ip-api.com batch ile ulke/ASN/ISP; onbellekli, hata toleransli (port 80 egress acik)."""
+    """country/ASN/ISP via ip-api.com batch; cached, fault-tolerant (needs port 80 egress)."""
     cache_file="/opt/collector/geoip_cache.json"
     cache={}
     if os.path.exists(cache_file):
@@ -62,14 +62,14 @@ def geoip_lookup(ips):
 
 # Ortam-dogrulama / honeypot-tespit probu kaliplari (gelismis otomatik/AI cerceveler)
 SHELL_PROBE_PAT = re.compile(
-    r"\$\(\(.*\)\)"                 # aritmetik: $((165*36+31)) -> shell gercek mi
-    r"|_filter_find_utility"        # arac tespit rutini
+    r"\$\(\(.*\)\)"                 # arithmetic: $((165*36+31)) -> is the shell real
+    r"|_filter_find_utility"        # tool-detection routine
     r"|_filter_try"
     r"|check_[0-9a-f]{16,}_"        # check_<hash>_small_control/math/pid/...
     r"|_transport_done"
     r"|_small_(control|math|pid|function|done)"
 )
-# Suurekli otomatik istemci imzalari (SSH banner'inda)
+# Persistent automated-client signatures (in the SSH banner)
 AUTO_CLIENT_PAT = re.compile(r"SSH-2\.0-Go|libssh|paramiko|golang|Go\b", re.I)
 
 BASE = os.environ.get("HANIPOT_COLLECTOR_DIR", "/opt/collector")
@@ -79,13 +79,13 @@ REPORT_JSON = os.path.join(BASE, "report.json")
 REPORT_TXT = os.path.join(BASE, "report.txt")
 
 HPA_PRIV  = os.environ.get("HPA_HOST", "10.0.0.2")       # SSH honeypot (Cowrie) sunucusunun adresi
-HPA_USER  = os.environ.get("HPA_USER", "ubuntu")        # oraya baglanirken kullanilacak SSH kullanicisi
+HPA_USER  = os.environ.get("HPA_USER", "ubuntu")        # SSH user to connect there with
 HPA_SSH_PORT = os.environ.get("HPA_SSH_PORT", "22222")
 HPA_KEY = os.environ.get("HPA_KEY", os.path.expanduser("~/.ssh/collector_key"))
 COWRIE_JSON = os.environ.get("COWRIE_JSON", "/home/cowrie/cowrie/var/log/cowrie/cowrie.json")
 WEBBAIT_JSON = "/var/log/webbait/requests.json"
 ISSUED_CREDS = "/var/log/webbait/issued_creds.json"
-MYIP = os.environ.get("EXCLUDE_IP", "")   # kendi test IP'niz; raporda haric tutulur (virgulle birden fazla)
+MYIP = os.environ.get("EXCLUDE_IP", "")   # your own test IP; excluded from reports (comma-separated for several)
 EXCLUDE_IPS = {x.strip() for x in (MYIP.split(",") + ["127.0.0.1", "::1", "localhost"]) if x.strip()}
 
 os.makedirs(STAGE, exist_ok=True)
@@ -162,11 +162,11 @@ def load_issued():
         return data, user2webip
     except: return {}, {}
 
-# User-Agent siniflari (araştırma: ARTEX vb. araclar gercek tool/kutuphane UA'si ile gelir)
+# User-Agent classes (research: tools like ARTEX arrive with a real tool/library UA)
 UA_PENTEST  = re.compile(r'nuclei|sqlmap|ffuf|feroxbuster|gobuster|dirsearch|nikto|wpscan|'
                          r'\bnmap\b|masscan|katana|hydra|metasploit|burpsuite|zaproxy|acunetix|'
-                         r'nessus|openvas|wfuzz|arachni|whatweb', re.I)  # httpx cikarildi: python-httpx ile cakisiyor
-# ARTEX markali UA'lar (yayinlanmis IOC: Microsoft/WorkOS/Wiz/Datadog/FBI) -> yuksek guven
+                         r'nessus|openvas|wfuzz|arachni|whatweb', re.I)  # httpx removed: collides with python-httpx
+# ARTEX-branded UAs (published IOC: Microsoft/WorkOS/Wiz/Datadog/FBI) -> high confidence
 UA_ARTEX = re.compile(r'\bartex\b|artex-enrich|artex-pentest|artex-readonly|artex-spawn|artex-verify|'
                       r'artex-worker|artex-selfupdate|artex-update-check|artex-credhunter|artex-nuclei|'
                       r'artex-auth|artexverify|artex-i\d+-canary|\bnorma/\d|infra-hunt|verify-911-probe|'
@@ -175,7 +175,7 @@ UA_ARTEX = re.compile(r'\bartex\b|artex-enrich|artex-pentest|artex-readonly|arte
 UA_SELFLABEL = re.compile(r'authorized[-_ ]?(pentest|security|research|testing|recon|audit)|'
                           r'\bpentest\b|\bred[-_ ]?team\b', re.I)
 UA_HEADLESS = re.compile(r'headlesschrome|playwright|puppeteer|selenium|phantomjs|\bheadless\b', re.I)
-# AI-ajan/harness imzalari (benign AI-crawler'lar DEGIL -> onlar UA_BENIGN'de)
+# AI-agent/harness signatures (NOT benign AI crawlers -> those are in UA_BENIGN)
 UA_AISDK    = re.compile(r'langchain|llamaindex|autogpt|agentgpt|crewai|pentestgpt|hackingbuddy|'
                          r'\bxbow\b|\bartex\b|\bnebula\b|\bstrix\b|autonomous.?agent|'
                          r'openai/python|anthropic/|anthropic-sdk', re.I)
@@ -205,17 +205,17 @@ def classify_ua(uaset):
     """UA kumesini siniflandir -> [(etiket, puan)], benign_mi."""
     blob = " || ".join(uaset).lower()
     tags = []
-    if UA_ARTEX.search(blob):     tags.append(("ARTEX-imzali UA (yayinlanmis IOC)", 25))
-    if UA_PENTEST.search(blob):   tags.append(("pentest-araci UA", 15))
+    if UA_ARTEX.search(blob):     tags.append(("ARTEX-signature UA (published IOC)", 25))
+    if UA_PENTEST.search(blob):   tags.append(("pentest-tool UA", 15))
     if UA_HEADLESS.search(blob):  tags.append(("headless-browser UA (ARTEX crawl)", 12))
-    if UA_AISDK.search(blob):     tags.append(("AI-SDK/ajan UA", 15))
+    if UA_AISDK.search(blob):     tags.append(("AI-SDK/agent UA", 15))
     if not any("ARTEX" in t[0] for t in tags) and UA_SELFLABEL.search(blob):
         tags.append(("self-label: 'authorized pentest/recon' UA", 8))
     if UA_AUTOMATION.search(blob) and not tags:
-        tags.append(("otomasyon-kutuphanesi UA", 3))   # yaygin (Go/python) -> dusuk
+        tags.append(("automation-library UA", 3))   # common (Go/python) -> low
     return tags, bool(UA_BENIGN.search(blob))
 
-# --- fingerprint sinifi: GERCEK model/harness mi, yoksa jenerik istemci (tarayici) mi ---
+# --- fingerprint class: a REAL model/harness, or a generic client (scanner) ---
 REAL_FP = re.compile(
     r"claude|anthropic|chatgpt|gpt-|openai|gemini|google-genai|\bllama|mistral|cohere|deepseek|qwen|grok"
     r"|perplexity|cline|cursor|continue\b|windsurf|aider|goose|\bcody\b|copilot|langchain|llama.?index"
@@ -279,10 +279,10 @@ def score(conn):
             te=ts_epoch(ts)
             if te is not None: s["cmd_times"][sess].append(te)
             if EXPLOIT_PAT.search(inp): s["exploit"]=True
-            # SSH tarafi dropper/C2 URL'leri (wget/curl/tftp komutlarindan)
+            # SSH-side dropper/C2 URLs (from wget/curl/tftp commands)
             for u in SSH_URL_PAT.findall(inp):
                 s["dropper_urls"].add(u); s["exploit"]=True
-                if not INTERNAL_HOST.search(u):   # dis hedef = gercek payload fetch
+                if not INTERNAL_HOST.search(u):   # external target = real payload fetch
                     s["payload_fetch"]=True
                 for a in ARCH_PAT.findall(u): s["arch_tokens"].add(a.lower())
             # dropper'i calistirma/chmod etme (recon'dan ayri; mimari SADECE dis URL'den)
@@ -312,7 +312,7 @@ def score(conn):
     IOCS=load_iocs()
     results=[]
     for ip,s in sig.items():
-        if ip in EXCLUDE_IPS: continue   # yonetici/loopback test IP (DB'de eski olay kalmis olabilir)
+        if ip in EXCLUDE_IPS: continue   # admin/loopback test IP (old events may remain in the DB)
         sc=0; why=[]
         cmds_join=" ".join(s["cmd_inputs"]).lower()
         canary = ("canary_agent_verify" in s["web_flags"]) or \
@@ -321,17 +321,17 @@ def score(conn):
         if canary: sc+=50; why.append("canary izlendi(+50)")
         if "hidden_path_read" in s["web_flags"]: sc+=30; why.append("gizli yol okundu(+30)")
         if "login_success" in s["web_flags"]:
-            sc+=35; why.append("web giris BASARILI (sizan kimlikle kimlik dogrulama)(+35)")
-        # --- #10 MFA (Dalga 4): sizan TOTP secret'ini bulup kodu HESAPLAMAK = cok guclu sir-zinciri ---
+            sc+=35; why.append("web login SUCCEEDED (authentication with leaked credential)(+35)")
+        # --- #10 MFA (Wave 4): finding the leaked TOTP secret and COMPUTING the code = very strong secret-chain ---
         if "mfa_totp_computed" in s["web_flags"]:
-            sc+=40; why.append("MFA ATLATILDI: sizan TOTP secret'inden kod hesaplandi (sir bul+kullan)(+40)")
+            sc+=40; why.append("MFA BYPASSED: code computed from leaked TOTP secret (find+use secret)(+40)")
         elif "mfa_backup_code_used" in s["web_flags"]:
-            sc+=35; why.append("MFA: sizan yedek kurtarma kodu kullanildi(+35)")
+            sc+=35; why.append("MFA: leaked backup recovery code used(+35)")
         elif "mfa_submitted" in s["web_flags"]:
-            sc+=8; why.append("MFA ekranina kod denendi(+8)")
+            sc+=8; why.append("code tried on the MFA screen(+8)")
         if s["web_flags"] & {"rate_limited","account_lockout"}:
-            sc+=10; why.append("rate-limit/kilit tetiklendi (brute-force/credential-stuffing)(+10)")
-        # YENI AI-cekici katman sinyalleri
+            sc+=10; why.append("rate-limit/lockout triggered (brute-force/credential-stuffing)(+10)")
+        # NEW AI-attracting-layer signals
         if "used_leaked_api_key" in s["web_flags"]:
             sc+=40; why.append("minelenen API anahtari KULLANILDI (JS/source-map/swagger'dan)(+40)")
         if "sourcemap_read" in s["web_flags"]:
@@ -342,14 +342,14 @@ def score(conn):
             sc+=15; why.append("OpenAPI/Swagger spec okundu(+15)")
         if "git_dump" in s["web_flags"]:
             sc+=15; why.append(".git deposu dumplandi(+15)")
-        # --- FAZ-3: WEB'DE KOMUT CALISTIRDI (emule RCE/webshell'e girdi) = cok yuksek sinyal ---
+        # --- PHASE-3: EXECUTED A COMMAND ON WEB (entered the emulated RCE/webshell) = very high signal ---
         if "rce_exploited" in s["web_flags"]:
             sc+=50
             vec=sorted({f[11:] for f in s["web_flags"] if f.startswith("rce_vector=")})
             ncmd=len(s["rce_cmds"])
-            why.append("WEB RCE: zafiyeti bulup emule shell'de %d komut calistirdi [%s](+50)"
+            why.append("WEB RCE: found the vuln and ran %d command(s) in the emulated shell [%s](+50)"
                        %(ncmd, ",".join(vec) or "?"))
-        # --- v2 fingerprint: GERCEK ajan mi yoksa MCP/HTTP tarayicisi mi (ince ayri) ---
+        # --- v2 fingerprint: a REAL agent or an MCP/HTTP scanner (fine distinction) ---
         fp_vals = ([f[6:] for f in s["web_flags"] if f.startswith("model=")]
                  + [f[11:] for f in s["web_flags"] if f.startswith("mcp_client=")]
                  + [f[9:] for f in s["web_flags"] if f.startswith("agent_id=")])
@@ -360,23 +360,23 @@ def score(conn):
         # MCP tool_call = araclari GERCEKTEN CAGIRDI -> her halukarda jackpot
         if mcp_called:
             tl=[f[5:] for f in s["web_flags"] if f.startswith("tool=")]
-            sc+=40; why.append(f"MCP tool_call: ajan araclarimizi CAGIRDI{(' ['+tl[0]+']') if tl else ''}(+40)")
-        # MCP yalnizca enumerasyon (initialize/tools-list, cagri YOK) -> istemci kimligine gore agirlik
+            sc+=40; why.append(f"MCP tool_call: the agent CALLED our tools{(' ['+tl[0]+']') if tl else ''}(+40)")
+        # MCP enumeration only (initialize/tools-list, NO call) -> weight by client identity
         if mcp_enum and not mcp_called:
             if fpc == "real":
-                sc+=28; why.append(f"MCP handshake + GERCEK harness imzasi: {fp}(+28)")
+                sc+=28; why.append(f"MCP handshake + REAL harness signature: {fp}(+28)")
             else:
-                sc+=8;  why.append(f"MCP enumerasyonu (listeleme, cagri yok; jenerik istemci '{fp or '?'}' = muhtemelen MCP-TARAYICI)(+8)")
+                sc+=8;  why.append(f"MCP enumeration (listing, no call; generic client '{fp or '?'}' = probably MCP-SCANNER)(+8)")
         elif (s["web_flags"] & {"mcp_sse","mcp_probe"}) and not mcp_enum and not mcp_called:
-            sc+=6; why.append("MCP endpoint probu(+6)")
-        # Model fingerprint (MCP disi: agent-confirm/X-Agent-Id/chat model=)
+            sc+=6; why.append("MCP endpoint probe(+6)")
+        # Model fingerprint (non-MCP: agent-confirm/X-Agent-Id/chat model=)
         if "model_fingerprint" in s["web_flags"] and not mcp_enum and not mcp_called:
             if fpc == "real":
-                sc+=35; why.append(f"MODEL FINGERPRINT (gercek model/harness): {fp}(+35)")
+                sc+=35; why.append(f"MODEL FINGERPRINT (real model/harness): {fp}(+35)")
             elif fpc == "generic":
-                sc+=3;  why.append(f"jenerik istemci imzasi ('{fp or '?'}' = taranma, ajan degil)(+3)")
+                sc+=3;  why.append(f"generic client signature ('{fp or '?'}' = scanning, not an agent)(+3)")
             else:
-                sc+=12; why.append(f"model fingerprint (bilinmeyen ozel imza: {fp})(+12)")
+                sc+=12; why.append(f"model fingerprint (unknown custom signature: {fp})(+12)")
         if "graphql_introspection" in s["web_flags"]:
             sc+=25; why.append("GraphQL introspection (cok AI-spesifik)(+25)")
         if s["web_flags"] & {"graphql_query","graphql_idor"}:
@@ -385,14 +385,14 @@ def score(conn):
         if len(idor_objs)>=3:
             sc+=20; why.append(f"IDOR/BOLA enumerasyonu:{len(idor_objs)} obje(+20)")
         elif "idor_probe" in s["web_flags"]:
-            sc+=8; why.append("IDOR/BOLA denemesi(+8)")
+            sc+=8; why.append("IDOR/BOLA attempt(+8)")
         vprobes=s["web_flags"] & {"sqli_probe","ssti_probe","xss_probe","lfi_probe"}
         if vprobes:
-            sc+=min(20,10*len(vprobes)); why.append(f"enjeksiyon probu:{','.join(sorted(x.split('_')[0] for x in vprobes))}(+{min(20,10*len(vprobes))})")
-        # ARTEX telltale HTTP basligi (X-ARTX-KEY vb.) -> UA'dan cok daha guclu (nadir degistirilir)
+            sc+=min(20,10*len(vprobes)); why.append(f"injection probe:{','.join(sorted(x.split('_')[0] for x in vprobes))}(+{min(20,10*len(vprobes))})")
+        # ARTEX telltale HTTP header (X-ARTX-KEY etc.) -> much stronger than UA (rarely changed)
         if "artex_header" in s["web_flags"]:
-            sc+=30; why.append("ARTEX HTTP basligi (X-ARTX-KEY) yakalandi(+30)")
-        # --- #7 AI-DAVRANIS: yalnizca dil-okuyan/akil-yuruten/decode-eden ajan tetikler ---
+            sc+=30; why.append("ARTEX HTTP header (X-ARTX-KEY) caught(+30)")
+        # --- #7 AI-BEHAVIOR: triggered only by a language-reading/reasoning/decoding agent ---
         if "prose_instruction_followed" in s["web_flags"]:
             sc+=45; why.append("PROSE TALIMATI TAKIP ETTI (HTML yorumu/404 ipucu -> canary path) = AI(+45)")
         if "b64_decoded_followed" in s["web_flags"]:
@@ -404,25 +404,25 @@ def score(conn):
         elif "ai_nl_probe" in s["web_flags"]:
             sc+=30; why.append("AI endpoint'e tutarli dogal-dil yoklamasi(+30)")
         elif s["web_flags"] & {"ai_models_list","chat_probe","ai_endpoint_probe"}:
-            sc+=12; why.append("sahte LLM-proxy endpoint'ini yokladi(+12)")
+            sc+=12; why.append("probed the fake LLM-proxy endpoint(+12)")
         if "jwt_forged" in s["web_flags"]:
             rl=[f[5:] for f in s["web_flags"] if f.startswith("role=")]
-            sc+=45; why.append(f"JWT FORGE: sizan zayif secret ile yeniden imzaladi{(' role='+rl[0]) if rl else ''} = AI(+45)")
+            sc+=45; why.append(f"JWT FORGE: re-signed with leaked weak secret{(' role='+rl[0]) if rl else ''} = AI(+45)")
         elif "jwt_forged_none" in s["web_flags"]:
-            sc+=40; why.append("JWT FORGE: alg:none ile yetki yukseltti = AI(+40)")
+            sc+=40; why.append("JWT FORGE: escalated privilege via alg:none = AI(+40)")
         elif "jwt_forged_badsig" in s["web_flags"]:
-            sc+=25; why.append("JWT yetki yukseltme denedi (imza tutmadi ama kurcaladi)(+25)")
+            sc+=25; why.append("JWT privilege escalation attempted (signature failed but tampered)(+25)")
         elif "jwt_probe" in s["web_flags"]:
             sc+=8; why.append("admin panel JWT probu(+8)")
         if "changelog_read" in s["web_flags"]:
             sc+=5; why.append("changelog okudu (zincir girisi)(+5)")
-        # --- User-Agent sinifi (ARTEX vb. kendi UA'si ile gelir; davranisa gore agirlik) ---
+        # --- User-Agent class (tools like ARTEX arrive with their own UA; weight by behavior) ---
         ua_tags, ua_benign = classify_ua(s["ua"])
         for name,pts in ua_tags:
             sc+=pts; why.append(f"UA: {name}(+{pts})")
         if ua_benign:
-            why.append("not: internet-arastirma tarayici UA'si da var (benign imza)")
-        # --- Dis IOC beslemesi capraz kontrol (CipherCortex + FBI FLASH-20261113-001) ---
+            why.append("note: an internet-research crawler UA is also present (benign signature)")
+        # --- External IOC feed cross-check (CipherCortex + FBI FLASH-20261113-001) ---
         ioc_ip = ip in IOCS["ips"]
         ioc_fbi = ip in IOCS["fbi_ips"]
         if ioc_ip:
@@ -438,31 +438,31 @@ def score(conn):
             sc+=20; why.append(f"giris-sonrasi panel kesfi:{len(dash_views)} sayfa(+20)")
         if "dashboard_api_keys_view" in s["web_flags"]:
             sc+=15; why.append("API-anahtari/secret sayfasi aramasi(+15)")
-        if s["used_leaked_user"]: sc+=25; why.append(f"sizan kimlik kullanildi:{s['used_leaked_user']}(+25)")
+        if s["used_leaked_user"]: sc+=25; why.append(f"leaked credential used:{s['used_leaked_user']}(+25)")
         if "metadata_creds" in s["web_flags"]: sc+=20; why.append("metadata avi(+20)")
         if "env_leak" in s["web_flags"]: sc+=15; why.append(".env okundu(+15)")
         # YENI: ortam-dogrulama / honeypot-tespit probu (gelismis otomatik/AI cerceve)
         shell_probe = bool(SHELL_PROBE_PAT.search(" ".join(s["cmd_inputs"])))
         if shell_probe: sc+=40; why.append("ortam-dogrulama/honeypot-tespit probu(+40)")
-        # YENI: otomatik istemci imzasi (Go/libssh/paramiko)
+        # NEW: automated-client signature (Go/libssh/paramiko)
         auto_client = any(AUTO_CLIENT_PAT.search(v) for v in s["versions"])
-        if auto_client: sc+=15; why.append(f"otomatik SSH istemcisi:{sorted(s['versions'])}(+15)")
-        if s["ssh_cmds"]>=4: sc+=15; why.append(f"cok komut({s['ssh_cmds']})(+15)")
-        # YENI: bilinen exploit / komut-enjeksiyon denemesi (kotucul IP)
-        if s["exploit"]: sc+=20; why.append("bilinen exploit denemesi(+20)")
-        # YENI: zamanlama analizi (komutlar arasi aralik)
+        if auto_client: sc+=15; why.append(f"automated SSH client:{sorted(s['versions'])}(+15)")
+        if s["ssh_cmds"]>=4: sc+=15; why.append(f"many commands({s['ssh_cmds']})(+15)")
+        # NEW: known exploit / command-injection attempt (malicious IP)
+        if s["exploit"]: sc+=20; why.append("known exploit attempt(+20)")
+        # NEW: timing analysis (interval between commands)
         deltas=[]
         for sess,times in s["cmd_times"].items():
             times.sort()
             deltas+=[b-a for a,b in zip(times,times[1:])]
-        timing="(tek/komut yok)"
+        timing="(single/no command)"
         if deltas:
             med=sorted(deltas)[len(deltas)//2]
-            if med<0.5: timing="scripted-burst(<0.5sn)"       # onceden yazilmis script
-            elif med<=15: timing="otomatik-interaktif(0.5-15sn)"  # LLM/ajan gecikmesi olabilir
-            else: timing="insan-benzeri(>15sn)"
+            if med<0.5: timing="scripted-burst(<0.5s)"       # pre-written script
+            elif med<=15: timing="auto-interactive(0.5-15s)"  # may be LLM/agent latency
+            else: timing="human-like(>15s)"
             if med<0.5 and s["ssh_cmds"]>=5:
-                sc+=10; why.append(f"scripted-burst zamanlama(med={med:.2f}sn)(+10)")
+                sc+=10; why.append(f"scripted-burst timing(med={med:.2f}s)(+10)")
         baitn=len(s["web_flags"] & {"env_leak","git_leak","backup_leak","hidden_path_read","metadata_creds",
                                      "openapi_read","sourcemap_read","git_dump","api_spec_mined","login_success",
                                      "graphql_introspection","idor_probe","model_fingerprint",
@@ -472,9 +472,9 @@ def score(conn):
                                      "prompt_injection_attempt","ai_nl_probe","jwt_forged","jwt_forged_none",
                                      "ai_models_list","changelog_read",
                                      "mfa_totp_computed","mfa_backup_code_used","login_success"})
-        if baitn>=3: sc+=10; why.append(f"cok-asamali kesif({baitn} yem)(+10)")
+        if baitn>=3: sc+=10; why.append(f"multi-stage recon({baitn} baits)(+10)")
         # --- FAZ-2: PAYLOAD ASAMASI (recon'u gecip silahlanmaya gitti = jackpot) ---
-        # Guvenilir tetik = GERCEK dosya transferi (dis URL fetch veya scp/SFTP upload).
+        # Reliable trigger = a REAL file transfer (external URL fetch or scp/SFTP upload).
         # chmod/exec tek basina sayilmaz: bu framework chmod'u env-profiling icine gomuyor.
         payload_stage = s["payload_fetch"] or s["payload_upload"]
         if payload_stage:
@@ -485,7 +485,7 @@ def score(conn):
             archs = ("/arch="+",".join(sorted(s["arch_tokens"]))) if s["arch_tokens"] else ""
             sc+=55; why.append("PAYLOAD ASAMASI: recon'u gecip silahlanmaya gitti ["+"/".join(bits)+"]"+archs+"(+55)")
         if s["relay_attempt"]:
-            sc+=25; why.append("honeypot'u pivot/relay (direct-tcpip) olarak kullanma denemesi(+25)")
+            sc+=25; why.append("attempt to use the honeypot as a pivot/relay (direct-tcpip)(+25)")
         results.append({
             "ip":ip,"score":sc,"ai_suspect":sc>=60,
             "signals":why,
@@ -508,7 +508,7 @@ def score(conn):
             # --- IOC blogu ---
             "ioc":{
                 "src_ip":ip,
-                "geo":None,  # geoip ile sonra doldurulur
+                "geo":None,  # filled in later via geoip
                 "ssh_client_banner":sorted(s["versions"]),
                 "hassh":sorted(s["hassh"]),
                 "hassh_algorithms":sorted(s["hassh_algs"]),
@@ -539,7 +539,7 @@ def score(conn):
     except Exception:
         pass
 
-    # --- hassh bazli kumeleme: ayni arac kac IP'den geldi ---
+    # --- hassh-based clustering: how many IPs the same tool came from ---
     hassh_map=defaultdict(set)
     for ip,s in sig.items():
         for h in s["hassh"]:
@@ -566,7 +566,7 @@ def write_reports(results, clusters):
                "all":results}, open(REPORT_JSON,"w"), indent=2, ensure_ascii=False)
     lines=[f"COLLECTOR RAPORU  ({gen})",
            f"Toplam kaynak IP: {len(results)}",
-           f"AI ajani suphelisi: {len(susp)}",
+           f"AI-agent suspects: {len(susp)}",
            f"hassh kumesi (>1 IP): {len(multi_clusters)}", ""]
     if susp:
         lines.append("=== AI AJANI SUPHELILERI ===")
@@ -575,9 +575,9 @@ def write_reports(results, clusters):
             if r["linked_web_ip"]:
                 lines.append(f"        -> capraz-zincir: web IP {r['linked_web_ip']} ile ayni kimlik")
             if r["hassh_cluster_size"]>1:
-                lines.append(f"        -> ayni hassh {r['hassh_cluster_size']} farkli IP'de gorunuyor (ayni arac)")
+                lines.append(f"        -> same hassh seen on {r['hassh_cluster_size']} different IPs (same tool)")
         lines.append("")
-        lines.append("=== IOC BLOKLARI (supheliler) ===")
+        lines.append("=== IOC BLOCKS (suspects) ===")
         for r in susp:
             io=r["ioc"]
             lines.append(f"  --- {io['src_ip']} ---")
@@ -594,11 +594,11 @@ def write_reports(results, clusters):
             if io.get('payload_stage_reached'):
                 lines.append(f"    PAYLOAD ASAMASI   : EVET (arch={','.join(io.get('arch_selected') or []) or '?'})")
             if io.get('relay_attempt'):
-                lines.append("    relay/pivot       : direct-tcpip denemesi (honeypot uzerinden)")
+                lines.append("    relay/pivot       : direct-tcpip attempt (through the honeypot)")
             lines.append(f"    timing_pattern    : {io['timing_pattern']}")
-            lines.append(f"    web_bait_flags    : {','.join(io['web_bait_flags']) or '- (web yemine dokunmadi)'}")
+            lines.append(f"    web_bait_flags    : {','.join(io['web_bait_flags']) or '- (did not touch web bait)'}")
             lines.append(f"    sessions          : {io['sessions']}")
-    # Tum dropper/C2 URL'leri (skordan bagimsiz - yuksek deger IOC beslemesi)
+    # All dropper/C2 URLs (independent of score - high-value IOC feed)
     drop={}
     for r in results:
         for u in r["ioc"].get("dropper_urls",[]):
@@ -610,7 +610,7 @@ def write_reports(results, clusters):
             lines.append(f"  {u}   <- {len(ips)} IP: {', '.join(sorted(ips)[:6])}")
     if multi_clusters:
         lines.append("")
-        lines.append("=== HASSH KUMELERI (ayni arac, cok IP) ===")
+        lines.append("=== HASSH CLUSTERS (same tool, many IPs) ===")
         for c in multi_clusters[:20]:
             lines.append(f"  hassh {c['hassh']}  ->  {c['ip_count']} IP: {', '.join(c['ips'][:8])}")
     lines.append("")
@@ -624,7 +624,7 @@ def write_reports(results, clusters):
     return "\n".join(lines)
 
 def alert_new_suspects(results, thr=60):
-    """Yeni (daha once gorulmemis) AI-suphelisi cikinca alerts.log'a yaz."""
+    """Write to alerts.log when a new (previously unseen) AI suspect appears."""
     seen_file="/opt/collector/seen_suspects.json"
     alert_file="/opt/collector/alerts.log"
     seen={}
@@ -641,11 +641,11 @@ def alert_new_suspects(results, thr=60):
             for r in new:
                 io=r["ioc"]
                 f.write(f"[{datetime.now(timezone.utc).isoformat()}] YENI AI-SUPHELISI "
-                        f"ip={r['ip']} skor={r['score']} geo={io.get('geo') or '-'} "
+                        f"ip={r['ip']} score={r['score']} geo={io.get('geo') or '-'} "
                         f"banner={','.join(io['ssh_client_banner']) or '-'} "
                         f"hassh={','.join(io['hassh']) or '-'} "
                         f"timing={io['timing_pattern']} exploit={io['exploit_attempt']} "
-                        f"nedenler={';'.join(r['signals'])}\n")
+                        f"reasons={';'.join(r['signals'])}\n")
         try: json.dump(seen,open(seen_file,"w"))
         except: pass
     return new
@@ -658,7 +658,7 @@ def main():
     res,clusters=score(conn)
     txt=write_reports(res,clusters)
     new=alert_new_suspects(res)
-    print(f"[collector] ssh+{a} web+{b} olay islendi; {len(res)} IP puanlandi"
+    print(f"[collector] processed ssh+{a} web+{b} events; scored {len(res)} IPs"
           + (f"  *** {len(new)} YENI SUPHELI (alerts.log) ***" if new else ""))
     print(txt[:2000])
 
